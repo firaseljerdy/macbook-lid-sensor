@@ -10,8 +10,10 @@
 static const CGFloat kBirdX         = 100.0;
 static const CGFloat kBirdSize      = 30.0;
 static const CGFloat kPipeWidth     = 60.0;
-static const CGFloat kPipeGap       = 150.0;
-static const CGFloat kPipeSpeed     = 3.0;
+static const CGFloat kPipeGapBase   = 150.0;
+static const CGFloat kPipeGapMin    = 100.0;
+static const CGFloat kPipeSpeedBase = 3.0;
+static const CGFloat kPipeSpeedMax  = 5.5;
 static const CGFloat kGroundHeight  = 60.0;
 static const CGFloat kAngleMin      = 60.0;
 static const CGFloat kAngleMax      = 115.0;
@@ -26,6 +28,7 @@ typedef NS_ENUM(NSInteger, GameState) {
 @interface Pipe : NSObject
 @property (nonatomic) CGFloat x;
 @property (nonatomic) CGFloat gapCenterY;
+@property (nonatomic) CGFloat gap;
 @property (nonatomic) BOOL scored;
 @end
 
@@ -43,6 +46,7 @@ typedef NS_ENUM(NSInteger, GameState) {
 @property (nonatomic) NSMutableArray<Pipe *> *pipes;
 @property (nonatomic) NSTimeInterval timeSinceSpawn;
 @property (nonatomic) CGFloat groundOffset;
+@property (nonatomic) CGFloat currentPipeSpeed;
 @end
 
 @implementation FlappyBirdView
@@ -60,6 +64,7 @@ typedef NS_ENUM(NSInteger, GameState) {
         _pipes = [NSMutableArray array];
         _timeSinceSpawn = 0;
         _groundOffset = 0;
+        _currentPipeSpeed = kPipeSpeedBase;
     }
     return self;
 }
@@ -85,6 +90,19 @@ typedef NS_ENUM(NSInteger, GameState) {
     self.timeSinceSpawn = 0;
     self.birdY = self.bounds.size.height / 2.0;
     self.prevBirdY = self.birdY;
+    self.currentPipeSpeed = kPipeSpeedBase;
+}
+
+#pragma mark - Difficulty
+
+- (CGFloat)pipeGapForCurrentScore {
+    CGFloat t = fmin(1.0, self.score / 15.0);
+    return kPipeGapBase - t * (kPipeGapBase - kPipeGapMin);
+}
+
+- (CGFloat)pipeSpeedForCurrentScore {
+    CGFloat t = fmin(1.0, self.score / 15.0);
+    return kPipeSpeedBase + t * (kPipeSpeedMax - kPipeSpeedBase);
 }
 
 #pragma mark - Game Loop
@@ -96,19 +114,19 @@ typedef NS_ENUM(NSInteger, GameState) {
 
     // Reject error readings
     if (rawAngle > 0) {
-        // EMA smoothing
         self.smoothedAngle = 0.15 * rawAngle + 0.85 * self.smoothedAngle;
         self.displayAngle = rawAngle;
     }
 
     CGFloat viewH = self.bounds.size.height;
+    CGFloat viewW = self.bounds.size.width;
     CGFloat playableHeight = viewH - kGroundHeight - kBirdSize;
 
-    // Normalize angle to 0–1
+    // Normalize angle to 0-1
     CGFloat normalized = (self.smoothedAngle - kAngleMin) / (kAngleMax - kAngleMin);
     normalized = fmax(0.0, fmin(1.0, normalized));
 
-    // Target Y (higher angle = higher bird — lid open lifts bird)
+    // Target Y (higher angle = higher bird - lid open lifts bird)
     CGFloat targetY = kGroundHeight + kBirdSize / 2.0 + normalized * playableHeight;
 
     if (self.state == GameStateReady) {
@@ -128,32 +146,37 @@ typedef NS_ENUM(NSInteger, GameState) {
         return;
     }
 
-    // --- PLAYING ---
+    self.currentPipeSpeed = [self pipeSpeedForCurrentScore];
+
+    // Playing
     self.prevBirdY = self.birdY;
-    // Chase smooth
     self.birdY += (targetY - self.birdY) * 0.3;
 
     // Scroll ground
-    self.groundOffset -= kPipeSpeed;
+    self.groundOffset -= self.currentPipeSpeed;
     if (self.groundOffset < -20) self.groundOffset += 20;
 
     // Spawn pipes
     self.timeSinceSpawn += 0.016;
     if (self.timeSinceSpawn >= kSpawnInterval) {
         self.timeSinceSpawn = 0;
+        CGFloat gap = [self pipeGapForCurrentScore];
+
         Pipe *p = [[Pipe alloc] init];
-        p.x = self.bounds.size.width + kPipeWidth;
-        CGFloat minGapY = kGroundHeight + kPipeGap / 2.0 + 30;
-        CGFloat maxGapY = viewH - kPipeGap / 2.0 - 30;
+        p.x = viewW + kPipeWidth;
+        p.gap = gap;
+
+        CGFloat minGapY = kGroundHeight + gap / 2.0 + 30;
+        CGFloat maxGapY = viewH - gap / 2.0 - 30;
         p.gapCenterY = minGapY + (arc4random_uniform(1000) / 1000.0) * (maxGapY - minGapY);
         p.scored = NO;
         [self.pipes addObject:p];
     }
 
-    // Move pipes & score
+    // Move pipes and score
     NSMutableArray *toRemove = [NSMutableArray array];
     for (Pipe *p in self.pipes) {
-        p.x -= kPipeSpeed;
+        p.x -= self.currentPipeSpeed;
         if (!p.scored && p.x + kPipeWidth < kBirdX) {
             p.scored = YES;
             self.score++;
@@ -165,7 +188,8 @@ typedef NS_ENUM(NSInteger, GameState) {
     [self.pipes removeObjectsInArray:toRemove];
 
     // Collision detection
-    NSRect birdRect = NSMakeRect(kBirdX - kBirdSize / 2.0, self.birdY - kBirdSize / 2.0, kBirdSize, kBirdSize);
+    NSRect birdRect = NSMakeRect(kBirdX - kBirdSize / 2.0, self.birdY - kBirdSize / 2.0,
+                                 kBirdSize, kBirdSize);
 
     // Ground / ceiling
     if (NSMinY(birdRect) <= kGroundHeight || NSMaxY(birdRect) >= viewH) {
@@ -176,10 +200,10 @@ typedef NS_ENUM(NSInteger, GameState) {
 
     // Pipes
     for (Pipe *p in self.pipes) {
-        NSRect upper = NSMakeRect(p.x, p.gapCenterY + kPipeGap / 2.0,
-                                  kPipeWidth, viewH - (p.gapCenterY + kPipeGap / 2.0));
+        NSRect upper = NSMakeRect(p.x, p.gapCenterY + p.gap / 2.0,
+                                  kPipeWidth, viewH - (p.gapCenterY + p.gap / 2.0));
         NSRect lower = NSMakeRect(p.x, 0,
-                                  kPipeWidth, p.gapCenterY - kPipeGap / 2.0);
+                                  kPipeWidth, p.gapCenterY - p.gap / 2.0);
         if (NSIntersectsRect(birdRect, upper) || NSIntersectsRect(birdRect, lower)) {
             [self gameOver];
             [self setNeedsDisplay:YES];
@@ -217,8 +241,8 @@ typedef NS_ENUM(NSInteger, GameState) {
 
     // 2) Pipes
     for (Pipe *p in self.pipes) {
-        CGFloat lowerTop = p.gapCenterY - kPipeGap / 2.0;
-        CGFloat upperBot = p.gapCenterY + kPipeGap / 2.0;
+        CGFloat lowerTop = p.gapCenterY - p.gap / 2.0;
+        CGFloat upperBot = p.gapCenterY + p.gap / 2.0;
 
         // Lower pipe body
         [[NSColor colorWithRed:0.2 green:0.7 blue:0.2 alpha:1.0] setFill];
@@ -260,11 +284,11 @@ typedef NS_ENUM(NSInteger, GameState) {
 
     // Body (yellow)
     CGContextSetRGBFillColor(ctx, 1.0, 0.85, 0.0, 1.0);
-    CGContextFillEllipseInRect(ctx, CGRectMake(-kBirdSize/2, -kBirdSize/2, kBirdSize, kBirdSize));
+    CGContextFillEllipseInRect(ctx, CGRectMake(-kBirdSize / 2, -kBirdSize / 2, kBirdSize, kBirdSize));
 
     // Wing
     CGContextSetRGBFillColor(ctx, 1.0, 0.65, 0.0, 1.0);
-    CGContextFillEllipseInRect(ctx, CGRectMake(-kBirdSize/2 - 2, -4, 14, 8));
+    CGContextFillEllipseInRect(ctx, CGRectMake(-kBirdSize / 2 - 2, -4, 14, 8));
 
     // Eye (white)
     CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
@@ -275,9 +299,9 @@ typedef NS_ENUM(NSInteger, GameState) {
 
     // Beak (orange)
     CGContextSetRGBFillColor(ctx, 1.0, 0.45, 0.0, 1.0);
-    CGContextMoveToPoint(ctx, kBirdSize/2 - 2, 2);
-    CGContextAddLineToPoint(ctx, kBirdSize/2 + 10, -2);
-    CGContextAddLineToPoint(ctx, kBirdSize/2 - 2, -6);
+    CGContextMoveToPoint(ctx, kBirdSize / 2 - 2, 2);
+    CGContextAddLineToPoint(ctx, kBirdSize / 2 + 10, -2);
+    CGContextAddLineToPoint(ctx, kBirdSize / 2 - 2, -6);
     CGContextClosePath(ctx);
     CGContextFillPath(ctx);
 
@@ -346,7 +370,8 @@ typedef NS_ENUM(NSInteger, GameState) {
             NSForegroundColorAttributeName: [NSColor colorWithWhite:1.0 alpha:0.9],
             NSShadowAttributeName: shadow
         };
-        NSString *finalScore = [NSString stringWithFormat:@"Score: %ld   Best: %ld", (long)self.score, (long)self.bestScore];
+        NSString *finalScore = [NSString stringWithFormat:@"Score: %ld   Best: %ld",
+                                (long)self.score, (long)self.bestScore];
         NSSize fSize = [finalScore sizeWithAttributes:subAttrs];
         [finalScore drawAtPoint:NSMakePoint((b.size.width - fSize.width) / 2.0,
                                              b.size.height / 2.0 - 15)
