@@ -1,74 +1,67 @@
-# Lid Angle Sensor
+# Flappy Lid
 
-Hi, I’m Sam Gold. Did you know that you have ~rights~ a lid angle sensor in your MacBook? [The ~Constitution~ human interface device utility says you do.](https://youtu.be/wqnHtGgVAUE?t=21)
+`Flappy Lid` is a macOS app that uses the MacBook lid angle sensor as a game controller.
 
-This is a little utility that shows the angle from the sensor and, optionally, plays a wooden door creaking sound if you adjust it reeaaaaaal slowly.
+Open and close the lid to move the bird, dodge pipes, and keep the run alive. This repository also includes the lower-level lid sensor wrapper plus two audio experiments that map lid motion to sound.
 
-## FAQ
+## What Is In This Repo
 
-**What is a lid angle sensor?**
+- A native macOS app written in Objective-C and AppKit
+- A `LidAngleSensor` wrapper around the internal HID device
+- `FlappyBirdView`, a lid-controlled Flappy Bird-style game
+- `CreakAudioEngine`, which maps lid velocity to a creaking door loop
+- `ThereminAudioEngine`, which maps lid angle and movement to a synthesized tone
 
-Despite what the name would have you believe, it is a sensor that detects the angle of the lid.
+## How It Works
 
-**Which devices have a lid angle sensor?**
+The app looks for a specific Apple HID sensor device and reads feature reports to get the current lid angle. The game smooths those readings, maps the usable angle range to vertical bird movement, and updates the scene on a timer.
 
-It was introduced with the 2019 16-inch MacBook Pro. If your laptop is newer, you probably have it. [People have reported](https://github.com/samhenrigold/LidAngleSensor/issues/13) that it **does not work on M1 devices**, I have not yet figured out a fix.
+Current gameplay behavior:
 
-**My laptop should have it, why doesn't it show up?**
+- Move the MacBook lid to fly
+- The game starts once lid movement is detected
+- Hit a pipe, the ground, or the ceiling to lose
+- Click or press `Space` to restart after game over
 
-I've only tested this on my M4 MacBook Pro and have hard-coded it to look for a specific sensor. If that doesn't work, try running [this script](https://gist.github.com/samhenrigold/42b5a92d1ee8aaf2b840be34bff28591) and report the output in [an issue](https://github.com/samhenrigold/LidAngleSensor/issues/new/choose).
+## Hardware Notes
 
-Known problematic models:
+This project currently matches a specific Apple lid sensor configuration in code:
 
-- M1 MacBook Air
-- M1 MacBook Pro
+- Vendor ID: `0x05AC`
+- Product ID: `0x8104`
+- Usage Page: `0x0020`
+- Usage: `0x008A`
 
-**Can I use this on my iMac?**
+That means compatibility is hardware-dependent. If the app launches but does not react to lid movement, your machine may expose the sensor differently or not expose it at all.
 
-~~Not yet tested. Feel free to slam your computer into your desk and make a PR with your results.~~
+## Build
 
-[It totally works](https://github.com/samhenrigold/LidAngleSensor/issues/33). If it doesn't work for you, try slamming your computer harder?
+Open `LidAngleSensor.xcodeproj` in Xcode and run the `LidAngleSensor` target.
 
-**Why?**
+This project currently uses:
 
-A lot of free time. I'm open to full-time work in NYC or remote. I'm a designer/design-engineer. https://samhenri.gold
+- Objective-C / AppKit
+- Xcode project format from Xcode 26
+- macOS deployment target `26.0`
 
-**No I mean like why does my laptop need to know the exact angle of its lid?**
+If command-line builds fail because of signing, you can compile locally with signing disabled:
 
-Oh. I don't know.
-
-**Can I contribute?**
-
-I guess.
-
-**Why does it say it's by Lisa?**
-
-I signed up for my developer account when I was a kid, used my mom's name, and now it's stuck that way forever and I can't change it. That's life.
-
-**How come the audio feels kind of...weird?**
-
-I'm bad at audio.
-
-**Where did the sound effect come from?**
-
-LEGO Batman 3: Beyond Gotham. But you knew that already.
-
-**Can I turn off the sound?**
-
-Yes, never click "Start Audio". But this energy isn't encouraged.
-
-## Building
-
-According to [this issue](https://github.com/samhenrigold/LidAngleSensor/issues/12), building requires having Xcode installed. I've only tested this on Xcode 26. YMMV.
-
-## Installation
-
-Via Homebrew:
-
-```shell
-brew install lidanglesensor
+```bash
+xcodebuild -project LidAngleSensor.xcodeproj \
+  -scheme LidAngleSensor \
+  -configuration Debug \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  build
 ```
 
-## Related projects
+## Project Structure
 
-- [Python library that taps into this sensor](https://github.com/tcsenpai/pybooklid)
+- `LidAngleSensor/LidAngleSensor.m`: HID discovery and lid-angle reads
+- `LidAngleSensor/FlappyBirdView.m`: game loop, collision detection, and drawing
+- `LidAngleSensor/CreakAudioEngine.m`: sample-based creak audio experiment
+- `LidAngleSensor/ThereminAudioEngine.m`: synthesized theremin audio experiment
+
+## Credits
+
+This project started from the original `LidAngleSensor` idea and has been adapted here into a game-oriented experiment.
