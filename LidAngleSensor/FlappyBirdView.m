@@ -22,6 +22,7 @@ static const NSTimeInterval kSpawnInterval = 1.6;
 typedef NS_ENUM(NSInteger, GameState) {
     GameStateReady,
     GameStatePlaying,
+    GameStateDying,
     GameStateOver
 };
 
@@ -46,6 +47,11 @@ typedef NS_ENUM(NSInteger, GameState) {
 @property (nonatomic) NSMutableArray<Pipe *> *pipes;
 @property (nonatomic) NSTimeInterval timeSinceSpawn;
 @property (nonatomic) CGFloat groundOffset;
+@property (nonatomic) CGFloat wingPhase;
+@property (nonatomic) CGFloat deathBirdY;
+@property (nonatomic) CGFloat deathVelocityY;
+@property (nonatomic) CGFloat deathRotation;
+@property (nonatomic) CGFloat scoreScale;
 @property (nonatomic) CGFloat currentPipeSpeed;
 @end
 
@@ -64,6 +70,8 @@ typedef NS_ENUM(NSInteger, GameState) {
         _pipes = [NSMutableArray array];
         _timeSinceSpawn = 0;
         _groundOffset = 0;
+        _wingPhase = 0;
+        _scoreScale = 1.0;
         _currentPipeSpeed = kPipeSpeedBase;
     }
     return self;
@@ -90,6 +98,8 @@ typedef NS_ENUM(NSInteger, GameState) {
     self.timeSinceSpawn = 0;
     self.birdY = self.bounds.size.height / 2.0;
     self.prevBirdY = self.birdY;
+    self.scoreScale = 1.0;
+    self.deathRotation = 0;
     self.currentPipeSpeed = kPipeSpeedBase;
 }
 
@@ -118,6 +128,14 @@ typedef NS_ENUM(NSInteger, GameState) {
         self.displayAngle = rawAngle;
     }
 
+    self.wingPhase += 0.25;
+    if (self.wingPhase > 2 * M_PI) self.wingPhase -= 2 * M_PI;
+
+    if (self.scoreScale > 1.0) {
+        self.scoreScale -= 0.05;
+        if (self.scoreScale < 1.0) self.scoreScale = 1.0;
+    }
+
     CGFloat viewH = self.bounds.size.height;
     CGFloat viewW = self.bounds.size.width;
     CGFloat playableHeight = viewH - kGroundHeight - kBirdSize;
@@ -137,6 +155,19 @@ typedef NS_ENUM(NSInteger, GameState) {
             self.state = GameStatePlaying;
         }
         self.prevBirdY = self.birdY;
+        [self setNeedsDisplay:YES];
+        return;
+    }
+
+    if (self.state == GameStateDying) {
+        self.deathVelocityY -= 0.35;
+        self.deathBirdY += self.deathVelocityY;
+        self.deathRotation -= 0.15;
+
+        if (self.deathBirdY <= kGroundHeight + kBirdSize / 2.0) {
+            self.deathBirdY = kGroundHeight + kBirdSize / 2.0;
+            self.state = GameStateOver;
+        }
         [self setNeedsDisplay:YES];
         return;
     }
@@ -175,6 +206,7 @@ typedef NS_ENUM(NSInteger, GameState) {
 
     // Move pipes and score
     NSMutableArray *toRemove = [NSMutableArray array];
+    NSInteger prevScore = self.score;
     for (Pipe *p in self.pipes) {
         p.x -= self.currentPipeSpeed;
         if (!p.scored && p.x + kPipeWidth < kBirdX) {
@@ -187,13 +219,17 @@ typedef NS_ENUM(NSInteger, GameState) {
     }
     [self.pipes removeObjectsInArray:toRemove];
 
+    if (self.score > prevScore) {
+        self.scoreScale = 1.5;
+    }
+
     // Collision detection
     NSRect birdRect = NSMakeRect(kBirdX - kBirdSize / 2.0, self.birdY - kBirdSize / 2.0,
                                  kBirdSize, kBirdSize);
 
     // Ground / ceiling
     if (NSMinY(birdRect) <= kGroundHeight || NSMaxY(birdRect) >= viewH) {
-        [self gameOver];
+        [self startDeathAnimation];
         [self setNeedsDisplay:YES];
         return;
     }
@@ -205,7 +241,7 @@ typedef NS_ENUM(NSInteger, GameState) {
         NSRect lower = NSMakeRect(p.x, 0,
                                   kPipeWidth, p.gapCenterY - p.gap / 2.0);
         if (NSIntersectsRect(birdRect, upper) || NSIntersectsRect(birdRect, lower)) {
-            [self gameOver];
+            [self startDeathAnimation];
             [self setNeedsDisplay:YES];
             return;
         }
@@ -214,8 +250,11 @@ typedef NS_ENUM(NSInteger, GameState) {
     [self setNeedsDisplay:YES];
 }
 
-- (void)gameOver {
-    self.state = GameStateOver;
+- (void)startDeathAnimation {
+    self.state = GameStateDying;
+    self.deathBirdY = self.birdY;
+    self.deathVelocityY = 5.0;
+    self.deathRotation = 0;
     if (self.score > self.bestScore) {
         self.bestScore = self.score;
     }
@@ -273,39 +312,7 @@ typedef NS_ENUM(NSInteger, GameState) {
     }
 
     // 4) Bird
-    CGFloat birdCX = kBirdX;
-    CGFloat birdCY = self.birdY;
-    CGFloat velocity = self.birdY - self.prevBirdY;
-    CGFloat rotation = atan2(velocity, 8.0); // tilt based on vertical velocity
-
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, birdCX, birdCY);
-    CGContextRotateCTM(ctx, rotation);
-
-    // Body (yellow)
-    CGContextSetRGBFillColor(ctx, 1.0, 0.85, 0.0, 1.0);
-    CGContextFillEllipseInRect(ctx, CGRectMake(-kBirdSize / 2, -kBirdSize / 2, kBirdSize, kBirdSize));
-
-    // Wing
-    CGContextSetRGBFillColor(ctx, 1.0, 0.65, 0.0, 1.0);
-    CGContextFillEllipseInRect(ctx, CGRectMake(-kBirdSize / 2 - 2, -4, 14, 8));
-
-    // Eye (white)
-    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
-    CGContextFillEllipseInRect(ctx, CGRectMake(2, 2, 10, 10));
-    // Pupil (black)
-    CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 1.0);
-    CGContextFillEllipseInRect(ctx, CGRectMake(6, 4, 5, 5));
-
-    // Beak (orange)
-    CGContextSetRGBFillColor(ctx, 1.0, 0.45, 0.0, 1.0);
-    CGContextMoveToPoint(ctx, kBirdSize / 2 - 2, 2);
-    CGContextAddLineToPoint(ctx, kBirdSize / 2 + 10, -2);
-    CGContextAddLineToPoint(ctx, kBirdSize / 2 - 2, -6);
-    CGContextClosePath(ctx);
-    CGContextFillPath(ctx);
-
-    CGContextRestoreGState(ctx);
+    [self drawBirdInContext:ctx];
 
     // 5) Score HUD
     NSShadow *shadow = [[NSShadow alloc] init];
@@ -313,15 +320,16 @@ typedef NS_ENUM(NSInteger, GameState) {
     shadow.shadowOffset = NSMakeSize(2, -2);
     shadow.shadowBlurRadius = 3;
 
+    CGFloat fontSize = 42 * self.scoreScale;
     NSDictionary *scoreAttrs = @{
-        NSFontAttributeName: [NSFont boldSystemFontOfSize:42],
+        NSFontAttributeName: [NSFont boldSystemFontOfSize:fontSize],
         NSForegroundColorAttributeName: [NSColor whiteColor],
         NSShadowAttributeName: shadow
     };
     NSString *scoreStr = [NSString stringWithFormat:@"%ld", (long)self.score];
     NSSize scoreSize = [scoreStr sizeWithAttributes:scoreAttrs];
     [scoreStr drawAtPoint:NSMakePoint((b.size.width - scoreSize.width) / 2.0,
-                                      b.size.height - 60)
+                                      b.size.height - 60 - (fontSize - 42) / 2.0)
            withAttributes:scoreAttrs];
 
     // 6) Lid angle overlay (bottom-right)
@@ -383,6 +391,64 @@ typedef NS_ENUM(NSInteger, GameState) {
                                           b.size.height / 2.0 - 50)
               withAttributes:subAttrs];
     }
+}
+
+- (void)drawBirdInContext:(CGContextRef)ctx {
+    BOOL isDead = (self.state == GameStateDying || self.state == GameStateOver);
+
+    CGFloat birdCX = kBirdX;
+    CGFloat birdCY;
+    CGFloat rotation;
+
+    if (isDead) {
+        birdCY = (self.state == GameStateDying) ? self.deathBirdY
+                                                : (kGroundHeight + kBirdSize / 2.0);
+        rotation = self.deathRotation;
+    } else {
+        birdCY = self.birdY;
+        CGFloat velocity = self.birdY - self.prevBirdY;
+        rotation = atan2(velocity, 8.0);
+    }
+
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, birdCX, birdCY);
+    CGContextRotateCTM(ctx, rotation);
+
+    // Body (yellow)
+    CGContextSetRGBFillColor(ctx, 1.0, 0.85, 0.0, 1.0);
+    CGContextFillEllipseInRect(ctx, CGRectMake(-kBirdSize / 2, -kBirdSize / 2, kBirdSize, kBirdSize));
+
+    // Wing
+    CGFloat wingY = -4 + sin(self.wingPhase) * 5.0;
+    CGContextSetRGBFillColor(ctx, 1.0, 0.65, 0.0, 1.0);
+    CGContextFillEllipseInRect(ctx, CGRectMake(-kBirdSize / 2 - 2, wingY, 14, 8));
+
+    // Eye (white)
+    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillEllipseInRect(ctx, CGRectMake(2, 2, 10, 10));
+
+    if (isDead) {
+        CGContextSetRGBStrokeColor(ctx, 0.0, 0.0, 0.0, 1.0);
+        CGContextSetLineWidth(ctx, 2.0);
+        CGContextMoveToPoint(ctx, 4, 4);
+        CGContextAddLineToPoint(ctx, 10, 10);
+        CGContextMoveToPoint(ctx, 10, 4);
+        CGContextAddLineToPoint(ctx, 4, 10);
+        CGContextStrokePath(ctx);
+    } else {
+        CGContextSetRGBFillColor(ctx, 0.0, 0.0, 0.0, 1.0);
+        CGContextFillEllipseInRect(ctx, CGRectMake(6, 4, 5, 5));
+    }
+
+    // Beak (orange)
+    CGContextSetRGBFillColor(ctx, 1.0, 0.45, 0.0, 1.0);
+    CGContextMoveToPoint(ctx, kBirdSize / 2 - 2, 2);
+    CGContextAddLineToPoint(ctx, kBirdSize / 2 + 10, -2);
+    CGContextAddLineToPoint(ctx, kBirdSize / 2 - 2, -6);
+    CGContextClosePath(ctx);
+    CGContextFillPath(ctx);
+
+    CGContextRestoreGState(ctx);
 }
 
 @end
